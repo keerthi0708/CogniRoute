@@ -3,8 +3,8 @@
 **Security-Aware Cognitive Load Balancing for Multi-Agent AI Systems** - a beginner-friendly MVP.
 
 Tasks come in (directly or through n8n), get validated, classified, and handed to the best of three
-simulated agents by an adaptive scheduler. Everything is stored in SQLite and shown on a Streamlit dashboard.
-No paid APIs, no API keys - the agents are simulated.
+agents by an adaptive scheduler: a **real AI Research Agent** (Groq LLM + Tavily web search) and
+simulated Security and Analysis agents. Everything is stored in SQLite and shown on a Streamlit dashboard.
 
 ## Architecture
 
@@ -16,8 +16,9 @@ No paid APIs, no API keys - the agents are simulated.
                           2. classifier.py  keyword match -> best-suited agent
                           3. scheduler.py   score = capability + free capacity + history
                                             (skips agents that are off or full; waits briefly if all busy)
-                          4. agents.py      Research / Security / Analysis (simulated work)
-                          5. database.py    SQLite: tasks, agents, execution_logs
+                          4. agents.py      Research (Groq + Tavily) / Security & Analysis (simulated)
+                          5. research_agent.py  LLM reasoning + web search + source citations
+                          6. database.py    SQLite: tasks, agents, execution_logs
                                       │
                                       ▼
               Streamlit dashboard  ◄── GET /agents /tasks /stats /logs
@@ -30,7 +31,8 @@ cogniroute/
 │   ├── config.py        # all settings and scheduler weights
 │   ├── schemas.py       # request/response models
 │   ├── security.py      # task validation
-│   ├── agents.py        # 3 simulated agents + their keywords
+│   ├── agents.py        # agent registry (real Research Agent + simulated Security/Analysis)
+│   ├── research_agent.py # Groq LLM + Tavily web search Research Agent
 │   ├── classifier.py    # task -> best agent
 │   ├── scheduler.py     # adaptive scheduling algorithm
 │   ├── database.py      # SQLite access
@@ -78,7 +80,10 @@ cd cogniroute
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+Copy-Item .env.example .env   # then add GROQ_API_KEY and TAVILY_API_KEY (optional for offline fallback)
 ```
+
+Check Research Agent readiness without exposing secrets: `GET http://127.0.0.1:8000/agents/research/status`.
 
 If activation is blocked: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`, then activate again.
 

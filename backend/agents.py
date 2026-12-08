@@ -1,9 +1,9 @@
-"""Three simulated agents. No real AI or network calls - they just sleep and
-return a templated result, so the whole project runs offline for free."""
+"""Agent registry: Research Agent uses real Groq + Tavily AI; Security and Analysis stay simulated."""
 import random
 import time
 
 from backend import config
+from backend.research_agent import RESEARCH_KEYWORDS, ResearchAgent
 
 
 class Agent:
@@ -29,13 +29,9 @@ class Agent:
 # Keywords are word *prefixes* ("secur" matches security/secure/securing).
 # Entries containing a space are matched as phrases.
 AGENTS = {
-    "Research Agent": Agent(
-        "Research Agent",
-        ["research", "search", "find", "investigat", "survey", "literature",
-         "summar", "gather", "collect", "sources", "trend", "market", "study",
-         "explor", "look up", "overview", "background", "article", "paper", "news"],
-        "[Research Agent] Researched '{task}'. Simulated output: collected {n} "
-        "relevant sources and wrote a short summary.",
+    "Research Agent": ResearchAgent(
+        name="Research Agent",
+        keywords=RESEARCH_KEYWORDS,
     ),
     "Security Agent": Agent(
         "Security Agent",

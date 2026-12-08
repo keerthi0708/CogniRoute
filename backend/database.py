@@ -1,4 +1,5 @@
 """SQLite storage layer. Uses only Python's built-in sqlite3 module."""
+import json
 import logging
 import sqlite3
 from contextlib import contextmanager
@@ -22,8 +23,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     status           TEXT NOT NULL DEFAULT 'pending',
     scheduler_score  REAL,
     reason           TEXT,
-    result           TEXT,
-    duration_seconds REAL,
+    result                TEXT,
+    sources_json          TEXT,
+    research_details_json TEXT,
+    duration_seconds      REAL,
     created_at       TEXT NOT NULL,
     started_at       TEXT,
     completed_at     TEXT
@@ -58,11 +61,21 @@ def get_conn():
         conn.close()
 
 
+def _migrate_tasks_table(conn):
+    """Add new columns to existing tasks tables without losing stored data."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+    if "sources_json" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN sources_json TEXT")
+    if "research_details_json" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN research_details_json TEXT")
+
+
 def init_db():
-    """Create tables, seed the agents, and clean up after a crash."""
+    """Create tables, apply lightweight migrations, seed agents, and clean up after a crash."""
     with get_conn() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        _migrate_tasks_table(conn)
         for name in config.AGENT_NAMES:
             conn.execute(
                 "INSERT OR IGNORE INTO agents (name, available, max_concurrent) VALUES (?, 1, ?)",
@@ -123,11 +136,30 @@ def assign_agent(task_id, agent, score, reason):
         )
 
 
-def complete_task(task_id, status, result, duration):
+def _deserialize_task(row):
+    """Convert a sqlite3.Row from tasks into a clean dictionary."""
+    data = dict(row)
+    raw_sources = data.pop("sources_json", None)
+    raw_details = data.pop("research_details_json", None)
+    try:
+        data["sources"] = json.loads(raw_sources) if raw_sources else []
+    except (TypeError, json.JSONDecodeError):
+        data["sources"] = []
+    try:
+        data["research_details"] = json.loads(raw_details) if raw_details else None
+    except (TypeError, json.JSONDecodeError):
+        data["research_details"] = None
+    return data
+
+
+def complete_task(task_id, status, result, duration, sources=None, research_details=None):
+    sources_json = json.dumps(sources) if sources else None
+    details_json = json.dumps(research_details) if research_details else None
     with get_conn() as conn:
         conn.execute(
-            "UPDATE tasks SET status=?, result=?, duration_seconds=?, completed_at=? WHERE id=?",
-            (status, result, round(duration, 3), _now(), task_id),
+            "UPDATE tasks SET status=?, result=?, sources_json=?, research_details_json=?, "
+            "duration_seconds=?, completed_at=? WHERE id=?",
+            (status, result, sources_json, details_json, round(duration, 3), _now(), task_id),
         )
 
 
@@ -142,13 +174,13 @@ def reject_task(task_id, reason):
 def get_task(task_id):
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-    return dict(row) if row else None
+    return _deserialize_task(row) if row else None
 
 
 def list_tasks(limit=50):
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+    return [_deserialize_task(r) for r in rows]
 
 
 # -------------------------------------------------------------- agents

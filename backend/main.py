@@ -5,8 +5,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
 
-from backend import agents, classifier, database, scheduler, security
-from backend.schemas import AvailabilityUpdate, TaskRequest, TaskResponse
+from backend import agents, classifier, config, database, scheduler, security
+from backend.research_agent import ResearchAgentError, sanitize_error_text
+from backend.schemas import (
+    AvailabilityUpdate,
+    ResearchStatusResponse,
+    TaskRequest,
+    TaskResponse,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -55,18 +61,39 @@ def submit_task(request: TaskRequest):
     on_specialty = (not classification["matched"]) or matches[chosen] == max(matches.values())
     database.add_log("AGENT_SELECTED", decision["reason"], task_id)
 
-    # 4. Execute (simulated)
+    # 4. Execute (real AI for Research Agent; simulated for Security/Analysis)
+    agent = agents.get_agent(chosen)
+    sources = []
+    research_details = None
     started = time.perf_counter()
     try:
-        result = agents.get_agent(chosen).execute(description, on_specialty)
+        if hasattr(agent, "execute_structured"):
+            output = agent.execute_structured(description, on_specialty)
+            result = output["result"]
+            sources = output.get("sources") or []
+            research_details = output.get("research_details")
+        else:
+            result = agent.execute(description, on_specialty)
         status = "completed"
+    except ResearchAgentError as exc:
+        result = sanitize_error_text(str(exc))
+        sources = exc.sources or []
+        research_details = exc.research_details
+        status = "failed"
     except Exception as exc:  # a failing agent must never crash the API
-        result = str(exc)
+        result = sanitize_error_text(str(exc))
         status = "failed"
     duration = time.perf_counter() - started
 
     # 5. Store
-    database.complete_task(task_id, status, result, duration)
+    database.complete_task(
+        task_id,
+        status,
+        result,
+        duration,
+        sources=sources,
+        research_details=research_details,
+    )
     database.add_log("TASK_" + status.upper(), f"{chosen} finished in {duration:.2f}s", task_id,
                      level="INFO" if status == "completed" else "ERROR")
 
@@ -80,6 +107,8 @@ def submit_task(request: TaskRequest):
         reason=decision["reason"],
         result=result,
         duration_seconds=round(duration, 3),
+        sources=sources,
+        research_details=research_details,
     )
 
 
@@ -99,6 +128,29 @@ def get_task(task_id: int):
 @app.get("/agents")
 def list_agents():
     return database.get_agent_summary()
+
+
+@app.get("/agents/research/status", response_model=ResearchStatusResponse)
+def research_status():
+    """Return non-secret configuration and readiness state for the Research Agent."""
+    groq_ok = bool(config.get_groq_api_key())
+    tavily_ok = bool(config.get_tavily_api_key())
+    if groq_ok and tavily_ok:
+        state = "ready"
+    elif groq_ok:
+        state = "llm_only"
+    else:
+        state = "unconfigured"
+    return ResearchStatusResponse(
+        groq_configured=groq_ok,
+        tavily_configured=tavily_ok,
+        model=config.get_groq_model(),
+        search_mode=config.get_tavily_search_mode(),
+        search_depth=config.get_tavily_search_depth(),
+        max_results=config.get_tavily_max_results(),
+        timeout_seconds=config.get_research_timeout(),
+        status=state,
+    )
 
 
 @app.patch("/agents/{agent_name}/availability")

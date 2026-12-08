@@ -7,6 +7,8 @@ os.environ["COGNIROUTE_DB"] = os.path.join(tempfile.mkdtemp(), "test_cogniroute.
 os.environ["COGNIROUTE_SIM_MIN"] = "0.01"
 os.environ["COGNIROUTE_SIM_MAX"] = "0.02"
 os.environ["COGNIROUTE_FAILURE_RATE"] = "0"
+os.environ["GROQ_API_KEY"] = ""
+os.environ["TAVILY_API_KEY"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
